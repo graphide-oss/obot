@@ -113,16 +113,18 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('ui/user/pnpm-lock.yaml') }}
 
       - name: Cache Vite pre-bundled deps
+        id: vite-cache
         uses: actions/cache@v4
         with:
           path: ui/user/node_modules/.vite
-          key: vite-deps-${{ runner.os }}-${{ hashFiles('ui/user/pnpm-lock.yaml', 'ui/user/vite.config.ts') }}
+          key: vite-deps-v2-${{ runner.os }}-${{ hashFiles('ui/user/pnpm-lock.yaml', 'ui/user/vite.config.ts') }}
           restore-keys: |
-            vite-deps-${{ runner.os }}-
+            vite-deps-v2-${{ runner.os }}-
 
       - name: Run UI Tests
         env:
           PLAYWRIGHT_CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
+          VITE_CACHE_HIT: ${{ steps.vite-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
           cd ui/user
@@ -140,6 +142,56 @@ jobs:
           pnpm run i18n:compile
           pnpm exec svelte-kit sync
 
+          SHARDS=16
+          mkdir -p /tmp/vitest-logs
+          pids=()
+          names=()
+
           SKIP_PARAGLIDE_COMPILE=1 \
-          VITEST_FILE_PARALLELISM=1 \
-            pnpm exec vitest run --browser.headless --maxWorkers=12
+          VITE_CACHE_DIR="node_modules/.vite-server" \
+            pnpm exec vitest run --project=server > /tmp/vitest-logs/server.log 2>&1 &
+          pids+=($!)
+          names+=("server")
+
+          for i in $(seq 1 "$SHARDS"); do
+            if [ -d "node_modules/.vite" ]; then
+              cp -a --reflink=auto "node_modules/.vite" "node_modules/.vite-shard-${i}"
+            fi
+            SKIP_PARAGLIDE_COMPILE=1 \
+            VITE_CACHE_DIR="node_modules/.vite-shard-${i}" \
+            VITEST_SERVER_PORT=$((5200 + i)) \
+            VITEST_BROWSER_PORT=$((63400 + i)) \
+              pnpm exec vitest run --project=client --browser.headless --shard="${i}/${SHARDS}" \
+              > "/tmp/vitest-logs/client-${i}.log" 2>&1 &
+            pids+=($!)
+            names+=("client-${i}")
+            sleep 0.2
+          done
+
+          rc=0
+          for idx in "${!pids[@]}"; do
+            if ! wait "${pids[$idx]}"; then
+              echo "::error::Vitest shard ${names[$idx]} failed"
+              cat "/tmp/vitest-logs/${names[$idx]}.log"
+              rc=1
+            fi
+          done
+
+          if [ "${VITE_CACHE_HIT}" != "true" ] && [ -d "node_modules/.vite-shard-1" ]; then
+            rm -rf "node_modules/.vite"
+            cp -a --reflink=auto "node_modules/.vite-shard-1" "node_modules/.vite"
+          fi
+
+          total_files=0
+          total_tests=0
+          for name in "${names[@]}"; do
+            echo "=== ${name} ==="
+            tail -n 6 "/tmp/vitest-logs/${name}.log"
+            clean=$(sed 's/\x1b\[[0-9;]*m//g' "/tmp/vitest-logs/${name}.log")
+            f=$(printf '%s\n' "$clean" | grep -oE 'Test Files[[:space:]]+[0-9]+ passed' | grep -oE '[0-9]+' | tail -n 1 || echo 0)
+            t=$(printf '%s\n' "$clean" | grep -oE 'Tests[[:space:]]+[0-9]+ passed' | grep -oE '[0-9]+' | tail -n 1 || echo 0)
+            total_files=$((total_files + f))
+            total_tests=$((total_tests + t))
+          done
+          echo "TOTAL: Test Files ${total_files} passed, Tests ${total_tests} passed"
+          exit $rc
