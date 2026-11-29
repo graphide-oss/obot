@@ -6,7 +6,7 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { playwright } from '@vitest/browser-playwright';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig, loadEnv, type PluginOption } from 'vite';
 
 /** @type {import('@sveltejs/kit').Config}*/
 const svelteConfig = {
@@ -65,7 +65,7 @@ export default defineConfig(({ mode }) => {
 		? { port: Number(process.env.VITEST_BROWSER_PORT) }
 		: undefined;
 
-	const plugins = [tailwindcss(), sveltekit(svelteConfig)];
+	const plugins: PluginOption[] = [tailwindcss(), sveltekit(svelteConfig)];
 	if (process.env.SKIP_PARAGLIDE_COMPILE !== '1') {
 		plugins.unshift(
 			paraglideVitePlugin({
@@ -108,7 +108,7 @@ export default defineConfig(({ mode }) => {
 					test: {
 						name: 'client',
 						// Concurrent browser files can exhaust the short interaction timeout.
-						fileParallelism: false,
+						fileParallelism: process.env.VITEST_FILE_PARALLELISM === '1',
 						// Timeout for browser tests - prevent hanging on element lookups
 						testTimeout: 2000,
 						browser: {
