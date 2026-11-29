@@ -13,7 +13,7 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: graphide-linux-x64-16
 
     # The PostgreSQL tests skip without OBOT_TEST_POSTGRES_DSN. They cover the locking that SQLite does not exercise.
     services:
@@ -53,7 +53,7 @@ jobs:
           OBOT_TEST_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/obot_test?sslmode=disable
 
   integration:
-    runs-on: ubuntu-latest
+    runs-on: graphide-linux-x64-16
     timeout-minutes: 15
     continue-on-error: true
 

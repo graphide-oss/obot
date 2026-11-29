@@ -60,12 +60,31 @@ export default defineConfig(({ mode }) => {
 		);
 	}
 
+	const shardPort = process.env.VITEST_SERVER_PORT ? Number(process.env.VITEST_SERVER_PORT) : 5174;
+	const browserApi = process.env.VITEST_BROWSER_PORT
+		? { port: Number(process.env.VITEST_BROWSER_PORT) }
+		: undefined;
+
+	const plugins = [tailwindcss(), sveltekit(svelteConfig)];
+	if (process.env.SKIP_PARAGLIDE_COMPILE !== '1') {
+		plugins.unshift(
+			paraglideVitePlugin({
+				project: './project.inlang',
+				outdir: './src/lib/paraglide',
+				// Keep in sync with the `i18n:compile` script in package.json
+				emitTsDeclarations: true,
+				strategy: ['localStorage', 'preferredLanguage', 'baseLocale']
+			})
+		);
+	}
+
 	return {
+		cacheDir: process.env.VITE_CACHE_DIR || 'node_modules/.vite',
 		resolve: {
 			alias
 		},
 		server: {
-			port: 5174,
+			port: shardPort,
 			proxy:
 				mode === 'test'
 					? undefined
@@ -74,17 +93,7 @@ export default defineConfig(({ mode }) => {
 							'/oauth2': proxyConfig
 						}
 		},
-		plugins: [
-			paraglideVitePlugin({
-				project: './project.inlang',
-				outdir: './src/lib/paraglide',
-				// Keep in sync with the `i18n:compile` script in package.json
-				emitTsDeclarations: true,
-				strategy: ['localStorage', 'preferredLanguage', 'baseLocale']
-			}),
-			tailwindcss(),
-			sveltekit(svelteConfig)
-		],
+		plugins,
 		optimizeDeps: {
 			// Only reachable via lazily-imported route nodes, so Vite would otherwise
 			// discover them mid-navigation and re-bundle, failing in-flight route
@@ -104,6 +113,7 @@ export default defineConfig(({ mode }) => {
 						testTimeout: 2000,
 						browser: {
 							enabled: true,
+							api: browserApi,
 							// Exposes gc() so the setup file can collect each finished test file's iframe.
 							provider: playwright({ launchOptions: { args: ['--js-flags=--expose-gc'] } }),
 							screenshotFailures: false,
